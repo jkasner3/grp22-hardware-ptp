@@ -9,3 +9,7 @@ Thumbs.db
 
 # Personal Claude Code settings
 .claude/settings.local.json
+
+# Test builds
+tests/cosim/build/
+*.exe

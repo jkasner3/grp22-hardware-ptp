@@ -73,8 +73,8 @@ module ptp_servo_axil (
 );
 
     localparam logic [31:0] VERSION         = 32'h5054_5331;
-    localparam logic [31:0] KP_RESET        = 32'd3006493;   // 0.7 ppb/ns
-    localparam logic [31:0] KI_RESET        = 32'd1288497;   // 0.3 ppb/ns
+    localparam logic [31:0] KP_RESET        = 32'd3006493;   // ~0.7 ppb/ns (exact would be 3006477; 6 ppm off)
+    localparam logic [31:0] KI_RESET        = 32'd1288497;   // ~0.3 ppb/ns (exact would be 1288490; 5 ppm off)
     localparam logic [31:0] MAX_FREQ_RESET  = 32'd13107200;  // 200 ppm
     localparam logic [31:0] FIRST_STEP_RST  = 32'd20000;     // 20 us
 

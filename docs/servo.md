@@ -8,8 +8,18 @@ Owner: Joe. Files:
 | `rtl/ptp_servo_axil.sv` | AXI4-Lite register block around the core (what firmware talks to) |
 | `tb/tb_ptp_servo_core.sv` | Self-checking testbench: exact math vectors + closed-loop clock model |
 | `tb/tb_ptp_servo_axil.sv` | Self-checking testbench for the register block |
-| `sim/run_sim.ps1` | Runs both testbenches in Vivado xsim |
-| `sim/synth_check.tcl` | Out-of-context synth + place & route timing check on the U55C part |
+| `tb/tb_ptp_servo_vectors.sv` | RTL vs. bit-accurate Python model, 3125 vectors (`tb/vectors/servo_core_vectors.hex`) |
+| `tb/tb_ptp_cmac_clock_rxfast.sv` | Sathya's TX→RX ToD copy with the RX clock running *faster* than TX |
+| `model/ptp_servo_ref.py` | Bit-accurate Python model of `ptp_servo_core` (same widths, rounding, saturation) |
+| `model/clock_loop.py` | Closed-loop master/slave clock plant (port of the core TB's model, plus wander) |
+| `model/gen_servo_vectors.py` | Writes the RTL-vs-model vector file (`--check` = is the committed file current?) |
+| `model/tune_gains.py` | KP/KI sweep on the model across jitter / wander conditions |
+| `model/test_ptp_servo_ref.py` | Python unit tests for the model |
+| `sim/run_sim.ps1` | Runs **all** testbenches in Vivado xsim (servo + Sathya's clock) |
+| `sim/synth_check.tcl` | Out-of-context synth + place & route timing check on the U55C part (servo only) |
+
+Sathya's adjustable clock (`rtl/ptp_clock*.sv`, `rtl/ptp_cmac_clock.sv`, `rtl/ptp_servo_clock_top.sv`)
+is described under [Integration with the adjustable clock](#integration-with-the-adjustable-clock).
 
 ## What it does
 
@@ -53,14 +63,31 @@ step_valid       1-cycle pulse
 step_ns          signed 64-bit, add to current time of day
 ```
 
-Suggested clock implementation: the ToD counter adds `incr` ns every cycle, where `incr` is a fixed-point number (e.g. 32 fractional bits). Nominal is `incr0 = 1e9 / f_clk`, e.g. 3.103 ns at 322.265625 MHz. On `freq_valid`:
+## Integration with the adjustable clock
 
-```
-incr = incr0 * (1 + freq_scaled_ppm / 65536 / 1e6)
-     = incr0 + (incr0 * freq_scaled_ppm) >> 16 / 1e6      (precompute incr0/1e6 as a constant)
-```
+Sathya's clock implements that interface. `rtl/ptp_servo_clock_top.sv` connects `ptp_servo_axil` to
+`ptp_cmac_clock`, and **both run on the CMAC TX clock** (`tx_clk`, 322.265625 MHz), so there is no CDC
+between servo and clock. The flip side: the AXI-Lite port is in the `tx_clk` domain too. A
+processor or PCIe bridge on another clock needs an AXI clock converter, and the registers don't
+respond until `tx_clk` runs and `arst` is released.
 
-If the clock runs in a different clock domain than the servo (e.g. CMAC TX clock vs. AXI clock), these two buses need a CDC: a handshake or pulse synchronizer with the data held stable. Pulses are at most a few per second, so a simple req/ack synchronizer is fine.
+| Block | What it does |
+|---|---|
+| `ptp_clock` | ToD counter: `{seconds[47:0], subsecond ns Q32.32}`, adds `NOMINAL_INC_Q32 + rate` every cycle. Nominal 13327413670 = 3.1030303 ns. Rate limit ±`MAX_RATE_ADJ_Q32` (else `cmd_error`). Each step bumps `phase_epoch`. |
+| `ptp_clock_commands` | `freq_scaled_ppm` → per-cycle rate (one multiply by `incr0·2^16/1e6`, 2 cycles). `step_ns` → (seconds, ns) by a 64-cycle restoring divide (~200 ns); a step arriving mid-divide is dropped and sets sticky `step_overrun`. The servo sends at most one step per sample, so this can't happen in normal use. |
+| `ptp_cmac_clock` | Drives `ctl_tx_systemtimerin` from the TX counter and keeps a copy on `rx_serdes_clk0` for `ctl_rx_systemtimerin`. `{epoch, rate, ToD}` crosses by req/ack handshake every `SYNC_INTERVAL` = 1024 TX cycles (and on any step/rate change), plus 4.5 cycles of latency compensation. The RX counter free-runs between updates. |
+
+**RX-copy slew limit (checked here).** Within one epoch the RX copy never goes backwards. If it
+is ahead at an update, it holds for one cycle. So it can be pulled back by at most one tick per
+`SYNC_INTERVAL` cycles, which means the RX clock may be at most **1/1024 ≈ 977 ppm faster** than TX.
+`rx_serdes_clk0` is recovered from the master's transmitter, so the real difference is the two
+oscillators' error, ≤ ~200 ppm for ±100 ppm parts, with about 5× margin. `tb_ptp_cmac_clock_rxfast`
+runs RX +500 ppm fast for 1.2 ms through a rate change and a step: worst |RX − TX| = 6 ns. With RX
++1500 ppm (beyond the limit) the same test fails with 34 ns of drift, as predicted. (The original
+`tb_ptp_cmac_clock` covers RX slower than TX.)
+
+`phase_epoch` is the "clock generation" that Ayush's firmware (`ptp_exchange.c`) needs to drop
+samples that straddle a step. It is a port of the top level but **not yet readable over AXI**.
 
 ## Register map (firmware: Ayush / Arnav)
 
@@ -70,8 +97,8 @@ If the clock runs in a different clock domain than the servo (e.g. CMAC TX clock
 |---|---|---|---|
 | 0x00 | CTRL | RW | [0] servo_en (reset 0). [1] servo_reset (write 1, self-clearing: unlock + clear integrator) |
 | 0x04 | STATUS | R / W1C | [0] busy, [1] locked, [2] last sample stepped, [3] negative path delay, [4] done (W1C), [5] overrun (W1C) |
-| 0x08 | KP | RW | Q16.16 scaled_ppm per ns. Reset 3006493 (= 0.7 ppb/ns) |
-| 0x0C | KI | RW | Q16.16 scaled_ppm per ns. Reset 1288497 (= 0.3 ppb/ns) |
+| 0x08 | KP | RW | Q16.16 scaled_ppm per ns. Reset 3006493 (≈ 0.7 ppb/ns; exact would be 3006477) |
+| 0x0C | KI | RW | Q16.16 scaled_ppm per ns. Reset 1288497 (≈ 0.3 ppb/ns; exact would be 1288490) |
 | 0x10 | MAX_FREQ | RW | Frequency limit, scaled_ppm. Reset 13107200 (= 200 ppm) |
 | 0x14 | FIRST_STEP | RW | ns, 0 = off. Reset 20000 |
 | 0x18 | STEP_THRESH | RW | ns, 0 = off. Reset 0 |
@@ -118,8 +145,34 @@ The professor noted that clock correction is usually done in software. The block
 Run from the repo root (needs Vivado; default path `C:\Xilinx\Vivado\2022.2\bin`, override with `$env:VIVADO_BIN`):
 
 ```
-powershell -ExecutionPolicy Bypass -File sim\run_sim.ps1        # both testbenches
+powershell -ExecutionPolicy Bypass -File sim\run_sim.ps1                    # all 8 testbenches
+powershell -ExecutionPolicy Bypass -File sim\run_sim.ps1 -Which core,vectors  # a subset
+python -m unittest discover -s model -p "test_*.py"                        # Python model tests
 ```
+
+`sim\run_integrated_sim.ps1` (Sathya's) still works and just calls `run_sim.ps1`. If Python is on
+PATH, `run_sim.ps1` first checks that the committed vector file matches the model.
+
+| Testbench | Covers | Result |
+|---|---|---|
+| `tb_ptp_servo_core` | servo math + closed loop (below) | pass |
+| `tb_ptp_servo_axil` | register block (below) | pass |
+| `tb_ptp_servo_vectors` | RTL == Python model, bit for bit, 3125 vectors | pass, 0 mismatches |
+| `tb_ptp_clock_commands` | freq → rate, step → (s, ns) | pass |
+| `tb_ptp_clock` | ToD counter, set / step / rate | pass |
+| `tb_ptp_servo_clock_top` | servo + clock through AXI-Lite | pass |
+| `tb_ptp_cmac_clock` | TX→RX ToD copy, RX 500 ppm slower | pass |
+| `tb_ptp_cmac_clock_rxfast` | TX→RX ToD copy, RX 500 ppm faster, rate change + step | pass, worst skew 6 ns |
+
+**RTL vs. model** (`tb_ptp_servo_vectors`). `model/gen_servo_vectors.py` (fixed seed) runs one
+model instance through 6 directed vectors, 6 closed-loop runs (lock-in, epoch-0 step, saturation,
+re-step, ±40 ns jitter with wander), and 60 blocks of random fuzz. The fuzz covers full-range signed
+gains, `max_freq` ≥ 2^31, seconds saturation, ns fields ≥ 1e9, random `servo_en` and resets. That
+gives 3046 samples (1684 PI updates, 1036 steps, 326 measure-only) and 79 resets. The testbench checks
+every output and the exact number of freq/step pulses. To show it can fail: vectors from a model that
+truncates instead of floors the `>>> 16` mismatch at line 130 (1 LSB), and a single corrupted expected
+field is caught. After any change to `ptp_servo_core.sv`, update the model to match and rerun the
+generator.
 
 **Core testbench** (`tb_ptp_servo_core`), all passing:
 
@@ -137,9 +190,44 @@ The closed-loop model is behavioral. The master and slave clocks have independen
 
 **Implementation** (`sim/synth_check.tcl`, out-of-context on `xcu55c-fsvh2892-2L-e` at 322.27 MHz): routes with **WNS +0.353 ns**, ~1.9k LUTs, ~1.8k FFs, 16 DSP48E2 (~0.2% of the device).
 
+The integrated design (`sim/synth_integrated.tcl`, servo + clock, two 322 MHz clocks) has **not**
+been timing-checked yet.
+
+## Gain tuning
+
+`python model/tune_gains.py` sweeps KP/KI on the bit-accurate model in closed loop. Each cell
+averages 4 seeds with random drift in ±100 ppm and a random start offset in ±10 µs, over 300 samples
+at 1 Sync/s. Jitter J means each of t1..t4 gets uniform ±J ns. Wander means the slave frequency
+random-walks by 1 ppb per sample. Selected rows (full tables: run the script):
+
+| KP / KI (ppb/ns) | settle (samples) | RMS, J=4 | RMS, J=4 + wander | RMS, J=20 + wander | RMS, J=50 + wander |
+|---|---|---|---|---|---|
+| **0.7 / 0.3 (default, = linuxptp)** | 13 | 2.8 ns | 3.1 ns | 12.1 ns | 31.1 ns |
+| 0.5 / 0.1 | 21 | 2.0 ns | 3.8 ns | 9.1 ns | 22.0 ns |
+| 0.3 / 0.05 | 48 | 1.5 ns | 6.1 ns | 8.8 ns | 18.5 ns |
+| 0.2 / 0.02 | 81 | 1.2 ns | 11.8 ns | 12.0 ns | 18.5 ns |
+
+"Settle" is the worst case over seeds, in samples until |offset| stays below max(100 ns, 3J). RMS is
+over the second half of the run.
+
+- With CMAC-grade timestamps (a few ns), the **defaults are within ~1 ns RMS of the best** and settle
+  fastest. Keep them as the reset values: they also keep the hardware-vs-linuxptp comparison fair.
+- If the measured link jitter turns out to be tens of ns, **0.5 / 0.1** cuts RMS ~25–30% for a
+  slower lock (21 vs. 13 samples). Firmware can write it to KP/KI (`ppb_to_gain(0.5)` = 2147484,
+  `ppb_to_gain(0.1)` = 429497).
+- Very low KI (0.02) with high KP needs >300 samples to pull in a 100 ppm drift.
+- Rerun with the real jitter once the link is up: `--jitter <J>` and `--seeds 16`.
+
+Ayush's `model/servo.py` (on the `ayush/PTP-message-handling` branch) is a **different** servo. Its gains are in ppb and scaled by
+the elapsed time, it uses conditional-integration anti-windup instead of clamping the integrator,
+and it rounds differently. So its gains don't transfer one-for-one, and it can't stand in for the
+RTL. Use `model/ptp_servo_ref.py` for anything that should predict the hardware.
+
 ## Open items
 
 - Confirm the CMAC timestamp format and how t2/t3 come out (PG203). If t2/t3 are fed straight from hardware instead of through firmware, add a direct sample port. The core already has a valid/ready sample interface.
-- Tune KP/KI against Ayush's software model and against real link jitter. The defaults are linuxptp's.
-- Agree on the CDC between the servo (AXI clock) and the adjustable clock (CMAC clock) with Sathya.
+- Retune KP/KI with the real link jitter (see [Gain tuning](#gain-tuning)).
+- Expose `tx_phase_epoch` (clock generation) through an AXI register for Ayush's firmware.
+- The AXI-Lite port now runs on `tx_clk`: whoever builds the block design needs an AXI clock converter from the processor/PCIe clock.
+- Run `sim/synth_integrated.tcl` and record timing for the integrated design.
 - Possible extras: path-delay averaging filter, outlier rejection, a two-sample frequency estimate before lock (as linuxptp does).

@@ -24,7 +24,8 @@
 //
 // Gains kp/ki are signed Q16.16, in scaled_ppm per ns of offset, per sample.
 // linuxptp defaults for HW timestamping at 1 Sync/s are kp=0.7, ki=0.3 ppb/ns,
-// i.e. kp = 0.7*65.536*65536 = 3006493, ki = 0.3*65.536*65536 = 1288497.
+// i.e. kp ~= 0.7*65.536*65536 and ki ~= 0.3*65.536*65536. The reset values used
+// (3006493 / 1288497) are within 6 ppm of the exact 3006477 / 1288490: no practical effect.
 //
 // Step thresholds (ns, 0 = disabled), mirroring linuxptp:
 //   first_step_thresh: before lock, step if |offset| exceeds this.

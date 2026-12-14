@@ -27,6 +27,18 @@ module tb_ptp_servo_clock_top;
         if (s_axil_bresp != 0) $fatal(1,"AXI write failed");
         @(negedge tx_clk);
     endtask
+    logic [31:0] rdat;
+    task automatic rd(input logic [7:0] addr,output logic [31:0] data);
+        @(negedge tx_clk);
+        s_axil_araddr = addr; s_axil_arvalid = 1;
+        do @(posedge tx_clk); while (!s_axil_arready);
+        @(negedge tx_clk);
+        s_axil_arvalid = 0;
+        while (!s_axil_rvalid) @(negedge tx_clk);
+        data = s_axil_rdata;
+        if (s_axil_rresp != 0) $fatal(1,"AXI read failed");
+        @(negedge tx_clk);
+    endtask
     task automatic ts(input logic [7:0] addr,input logic [47:0] sec,input logic [31:0] ns);
         wr(addr,ns); wr(addr+4,sec[31:0]); wr(addr+8,{16'b0,sec[47:32]});
     endtask
@@ -83,6 +95,21 @@ module tb_ptp_servo_clock_top;
         skew = $signed({1'b0,ns(ctl_tx_systemtimerin)})-$signed({1'b0,ns(ctl_rx_systemtimerin)});
         if (skew > 97'sd100 || skew < -97'sd100) $fatal(1,"RX skew in ideal simulation");
         if (error_seen) $fatal(1,"unexpected clock error");
+
+        // Clock status through AXI: generation, valid bits, no errors so far
+        rd(8'h8C,rdat); if (rdat != 2 || rdat != tx_phase_epoch) $fatal(1,"CLK_EPOCH %0d != 2",rdat);
+        rd(8'h90,rdat); if (rdat != 32'h3) $fatal(1,"CLK_STATUS 0x%0h != 0x3",rdat);
+        rd(8'h94,rdat); if (rdat != 0) $fatal(1,"CLK_ERR_CNT %0d != 0",rdat);
+        // A step the clock must reject (-9e9 s from ~1.7e9 s): error flagged, epoch unchanged
+        wr(8'h84,32'h1d7c0000);
+        wr(8'h88,32'h831993af);
+        wait(!step_busy);
+        repeat(4) @(negedge tx_clk);
+        rd(8'h90,rdat); if (rdat != 32'h13) $fatal(1,"rejected step: CLK_STATUS 0x%0h != 0x13",rdat);
+        rd(8'h94,rdat); if (rdat != 1) $fatal(1,"rejected step: CLK_ERR_CNT %0d != 1",rdat);
+        rd(8'h8C,rdat); if (rdat != 2) $fatal(1,"rejected step changed CLK_EPOCH to %0d",rdat);
+        wr(8'h90,32'h10);
+        rd(8'h90,rdat); if (rdat != 32'h3) $fatal(1,"W1C: CLK_STATUS 0x%0h != 0x3",rdat);
         $display("ALL TESTS PASSED");
         $finish;
     end

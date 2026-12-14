@@ -87,7 +87,8 @@ runs RX +500 ppm fast for 1.2 ms through a rate change and a step: worst |RX −
 `tb_ptp_cmac_clock` covers RX slower than TX.)
 
 `phase_epoch` is the "clock generation" that Ayush's firmware (`ptp_exchange.c`) needs to drop
-samples that straddle a step. It is a port of the top level but **not yet readable over AXI**.
+samples that straddle a step. Firmware reads it as `CLK_EPOCH` (0x8C), and the clock's
+health is in `CLK_STATUS` / `CLK_ERR_CNT` (see the register map).
 
 ## Register map (firmware: Ayush / Arnav)
 
@@ -102,7 +103,7 @@ samples that straddle a step. It is a port of the top level but **not yet readab
 | 0x10 | MAX_FREQ | RW | Frequency limit, scaled_ppm. Reset 13107200 (= 200 ppm) |
 | 0x14 | FIRST_STEP | RW | ns, 0 = off. Reset 20000 |
 | 0x18 | STEP_THRESH | RW | ns, 0 = off. Reset 0 |
-| 0x1C | VERSION | RO | 0x50545331 |
+| 0x1C | VERSION | RO | 0x50545332 ("PTS2"; was 0x50545331 before the CLK_* registers) |
 | 0x20 / 0x24 / 0x28 | T1_NS / T1_SEC_LO / T1_SEC_HI | RW | t1, SEC_HI holds seconds[47:32] |
 | 0x30 / 0x34 / 0x38 | T2 … | RW | t2 |
 | 0x40 / 0x44 / 0x48 | T3 … | RW | t3 |
@@ -115,8 +116,25 @@ samples that straddle a step. It is a port of the top level but **not yet readab
 | 0x80 | SW_FREQ | WO | **servo_en = 0 only**: send this frequency to the clock |
 | 0x84 | SW_STEP_LO | RW | low word of a software step |
 | 0x88 | SW_STEP_HI | WO | **servo_en = 0 only**: writing it sends step {HI, LO} to the clock |
+| 0x8C | CLK_EPOCH | RO | clock generation: +1 on every step or set of the clock (`tx_phase_epoch`) |
+| 0x90 | CLK_STATUS | R / W1C | [0] TX time valid, [1] RX time valid (synchronized), [2] step in progress, [3] step overrun (sticky until reset), [4] command rejected (W1C) |
+| 0x94 | CLK_ERR_CNT | RO | number of clock commands rejected (saturates) |
 
 There's also a `sample_done` output pulse that can be wired to an interrupt.
+
+**Clock generation and steps.** A step reaches the clock about 70 cycles (~0.2 µs) after the servo
+or `SW_STEP_HI` issues it, because of the divide by 1e9. `CLK_EPOCH` changes only once the step is
+applied. So after a sample that stepped (STATUS[2]), or after a software step, wait for
+`CLK_STATUS[2] == 0` before reading `CLK_EPOCH`. Any timestamp captured with an older generation
+belongs to the old timescale: drop that exchange. Polling the register is fine for a few
+exchanges per second. If timestamps ever come straight from the packet path, tag each with the
+epoch in hardware instead.
+
+**Rejected commands.** The clock rejects a step that would make the seconds negative or overflow
+48 bits, or any step while its time is not valid. It also rejects rates beyond `MAX_RATE_ADJ_Q32`
+(~3.75%), but no 32-bit `scaled_ppm` can reach that limit (max ~3.3%), so in practice only
+steps are ever rejected. Before these registers existed that was silent. Now `CLK_STATUS[4]` latches and `CLK_ERR_CNT`
+counts. Firmware should check them whenever it reads the offset.
 
 ### Firmware flow per PTP exchange (hardware servo)
 
@@ -227,7 +245,6 @@ RTL. Use `model/ptp_servo_ref.py` for anything that should predict the hardware.
 
 - Confirm the CMAC timestamp format and how t2/t3 come out (PG203). If t2/t3 are fed straight from hardware instead of through firmware, add a direct sample port. The core already has a valid/ready sample interface.
 - Retune KP/KI with the real link jitter (see [Gain tuning](#gain-tuning)).
-- Expose `tx_phase_epoch` (clock generation) through an AXI register for Ayush's firmware.
 - The AXI-Lite port now runs on `tx_clk`: whoever builds the block design needs an AXI clock converter from the processor/PCIe clock.
 - Run `sim/synth_integrated.tcl` and record timing for the integrated design.
 - Possible extras: path-delay averaging filter, outlier rejection, a two-sample frequency estimate before lock (as linuxptp does).

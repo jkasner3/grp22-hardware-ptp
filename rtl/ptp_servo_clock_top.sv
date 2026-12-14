@@ -33,6 +33,10 @@ module ptp_servo_clock_top #(
     logic freq_valid,step_valid;
     logic signed [31:0] freq_scaled_ppm;
     logic signed [63:0] step_ns;
+    // rx_time_valid is combinational in the RX domain: register it there so only a
+    // flop output reaches the servo's 2-flop synchronizer (no glitches across the CDC).
+    logic rx_time_valid_q;
+    always_ff @(posedge rx_serdes_clk0) rx_time_valid_q <= rx_time_valid;
     ptp_servo_axil servo (
         .clk(tx_clk),.rst_n(!tx_rst),
         .s_axil_awaddr(s_axil_awaddr),
@@ -53,7 +57,10 @@ module ptp_servo_clock_top #(
         .s_axil_rvalid(s_axil_rvalid),
         .s_axil_rready(s_axil_rready),
         .freq_valid(freq_valid), .freq_scaled_ppm(freq_scaled_ppm),
-        .step_valid(step_valid), .step_ns(step_ns), .sample_done(sample_done)
+        .step_valid(step_valid), .step_ns(step_ns), .sample_done(sample_done),
+        .clk_epoch(tx_phase_epoch), .clk_tx_time_valid(tx_time_valid),
+        .clk_rx_time_valid(rx_time_valid_q), .clk_step_busy(step_busy),
+        .clk_step_overrun(step_overrun), .clk_cmd_error(clock_cmd_error)
     );
     ptp_cmac_clock #(.NOMINAL_INC_Q32(NOMINAL_INC_Q32),.RATE_COEFF_Q32(RATE_COEFF_Q32),
         .SYNC_INTERVAL(SYNC_INTERVAL),.RX_TIMEOUT_CYCLES(RX_TIMEOUT_CYCLES),.CDC_COMP_Q32(CDC_COMP_Q32)) clock_unit (

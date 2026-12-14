@@ -27,6 +27,8 @@ $tbs = [ordered]@{
     cdc_rxfast = "tb_ptp_cmac_clock_rxfast"   # TX->RX ToD copy, RX faster
 }
 
+# Under "powershell -File", "-Which a,b" arrives as one string: split it here.
+$Which = @($Which | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $run = if ($Which -contains "all") { @($tbs.Keys) } else { $Which }
 foreach ($k in $run) {
     if (-not $tbs.Contains($k)) { throw "Unknown testbench '$k'. Choose from: all, $($tbs.Keys -join ', ')" }

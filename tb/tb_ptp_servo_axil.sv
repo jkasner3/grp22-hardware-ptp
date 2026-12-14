@@ -21,6 +21,11 @@ module tb_ptp_servo_axil;
     logic signed [31:0] freq_scaled_ppm;
     logic signed [63:0] step_ns;
 
+    // Clock-status inputs (driven by the test; in the real design, ptp_cmac_clock)
+    logic [31:0] clk_epoch = '0;
+    logic clk_tx_valid = 0, clk_rx_valid = 0, clk_step_busy = 0, clk_step_overrun = 0;
+    logic clk_cmd_error = 0;
+
     ptp_servo_axil dut (
         .clk(clk), .rst_n(rst_n),
         .s_axil_awaddr(awaddr), .s_axil_awvalid(awvalid), .s_axil_awready(awready),
@@ -30,8 +35,16 @@ module tb_ptp_servo_axil;
         .s_axil_rdata(rdata), .s_axil_rresp(rresp), .s_axil_rvalid(rvalid), .s_axil_rready(rready),
         .freq_valid(freq_valid), .freq_scaled_ppm(freq_scaled_ppm),
         .step_valid(step_valid), .step_ns(step_ns),
-        .sample_done(sample_done)
+        .sample_done(sample_done),
+        .clk_epoch(clk_epoch), .clk_tx_time_valid(clk_tx_valid), .clk_rx_time_valid(clk_rx_valid),
+        .clk_step_busy(clk_step_busy), .clk_step_overrun(clk_step_overrun),
+        .clk_cmd_error(clk_cmd_error)
     );
+
+    task automatic pulse_cmd_error();
+        @(negedge clk) clk_cmd_error = 1;
+        @(negedge clk) clk_cmd_error = 0;
+    endtask
 
     // Register addresses
     localparam logic [7:0] CTRL = 8'h00, STATUS = 8'h04, KP = 8'h08, KI = 8'h0C,
@@ -39,7 +52,8 @@ module tb_ptp_servo_axil;
                            VERSION = 8'h1C, T1 = 8'h20, T2 = 8'h30, T3 = 8'h40, T4 = 8'h50,
                            CMD = 8'h60, SAMPLE_CNT = 8'h64, FREQ_OUT = 8'h68,
                            OFFSET_LO = 8'h70, OFFSET_HI = 8'h74, DELAY_LO = 8'h78, DELAY_HI = 8'h7C,
-                           SW_FREQ = 8'h80, SW_STEP_LO = 8'h84, SW_STEP_HI = 8'h88;
+                           SW_FREQ = 8'h80, SW_STEP_LO = 8'h84, SW_STEP_HI = 8'h88,
+                           CLK_EPOCH = 8'h8C, CLK_STATUS = 8'h90, CLK_ERR_CNT = 8'h94;
 
     int errors = 0;
     task automatic check(input bit cond, input string msg);
@@ -109,7 +123,10 @@ module tb_ptp_servo_axil;
         @(negedge clk) rst_n = 1;
 
         $display("\n[TEST 1] reset values");
-        expect_reg(VERSION,     32'h5054_5331, "VERSION");
+        expect_reg(VERSION,     32'h5054_5332, "VERSION");
+        expect_reg(CLK_EPOCH,   32'd0,         "CLK_EPOCH");
+        expect_reg(CLK_STATUS,  32'd0,         "CLK_STATUS");
+        expect_reg(CLK_ERR_CNT, 32'd0,         "CLK_ERR_CNT");
         expect_reg(CTRL,        32'd0,         "CTRL");
         expect_reg(KP,          32'd3006493,   "KP");
         expect_reg(KI,          32'd1288497,   "KI");
@@ -203,6 +220,44 @@ module tb_ptp_servo_axil;
         axi_read(STATUS, d);
         check(!d[1], "servo_reset should clear locked");
         expect_reg(CTRL, 32'd1, "CTRL (reset bit self-clears)");
+
+        $display("[TEST 10] clock status: epoch, valid/busy/overrun bits, error sticky + count");
+        clk_epoch = 32'hA5A5_0003;
+        expect_reg(CLK_EPOCH, 32'hA5A5_0003, "CLK_EPOCH follows the clock");
+        clk_tx_valid = 1; clk_step_busy = 1; clk_step_overrun = 1;
+        expect_reg(CLK_STATUS, 32'h0D, "CLK_STATUS tx_valid/busy/overrun");
+        // rx_time_valid crosses from the RX clock: the value a read would return
+        // (read mux at CLK_STATUS) must lag it by the 2-flop synchronizer.
+        @(negedge clk);
+        araddr = CLK_STATUS;           // no arvalid: just select the read mux
+        clk_rx_valid = 1;
+        #0.1 check(dut.rd_mux[1] == 0, "rx_time_valid must not reach the read path combinationally");
+        @(negedge clk) check(dut.rd_mux[1] == 0, "rx_time_valid visible after 1 edge: synchronizer missing");
+        @(negedge clk) check(dut.rd_mux[1] == 1, "rx_time_valid should be visible after 2 edges");
+        clk_step_busy = 0; clk_step_overrun = 0;
+        expect_reg(CLK_STATUS, 32'h03, "CLK_STATUS tx_valid + synchronized rx_valid");
+        pulse_cmd_error();
+        pulse_cmd_error();
+        expect_reg(CLK_STATUS, 32'h13, "cmd_error latched");
+        expect_reg(CLK_ERR_CNT, 32'd2, "CLK_ERR_CNT counts each rejected command");
+        axi_write(CLK_STATUS, 32'h10);
+        expect_reg(CLK_STATUS, 32'h03, "W1C clears cmd_error");
+        expect_reg(CLK_ERR_CNT, 32'd2, "W1C does not clear the count");
+        axi_write(CLK_STATUS, 32'h0F);  // other bits are read-only, bit 4 not written
+        expect_reg(CLK_STATUS, 32'h03, "read-only bits ignore writes");
+        // A new error on the same edge the W1C write is accepted: the error must win.
+        // (wr_en is combinational, so the write is accepted at the first posedge.)
+        @(negedge clk);
+        awaddr = CLK_STATUS; wdata = 32'h10; wstrb = 4'hF; awvalid = 1; wvalid = 1;
+        clk_cmd_error = 1;
+        @(posedge clk);
+        check(awready && wready, "W1C write should be accepted on this edge");
+        @(negedge clk);
+        awvalid = 0; wvalid = 0; clk_cmd_error = 0;
+        while (bvalid) @(negedge clk);
+        expect_reg(CLK_STATUS, 32'h13, "a new error is not lost to a concurrent W1C");
+        expect_reg(CLK_ERR_CNT, 32'd3, "CLK_ERR_CNT = 3");
+        clk_rx_valid = 0;
 
         if (errors == 0) $display("\n*** tb_ptp_servo_axil: ALL TESTS PASSED ***\n");
         else             $display("\n*** tb_ptp_servo_axil: %0d ERROR(S) ***\n", errors);

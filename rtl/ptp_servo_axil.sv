@@ -36,6 +36,16 @@
 //   0x80 SW_FREQ     WO  if servo_en=0: send this frequency (scaled_ppm) to the clock
 //   0x84 SW_STEP_LO  RW  low word of a software step (ns)
 //   0x88 SW_STEP_HI  WO  if servo_en=0: writing this word sends step {HI,LO} to the clock
+//   0x8C CLK_EPOCH   RO  clock generation: increments on every clock step/set
+//                        (tx_phase_epoch). Samples whose timestamps were taken in
+//                        different generations must be discarded.
+//   0x90 CLK_STATUS  R/W1C
+//                        [0] tx_time_valid  (RO)
+//                        [1] rx_time_valid  (RO, synchronized from the RX clock)
+//                        [2] step_busy      (RO) a step is being applied (~70 cycles)
+//                        [3] step_overrun   (RO) a step was dropped (sticky in the clock)
+//                        [4] cmd_error      (W1C) the clock rejected a step or rate
+//   0x94 CLK_ERR_CNT RO  number of rejected clock commands (saturates)
 // =============================================================================
 `timescale 1ns/1ps
 
@@ -69,10 +79,18 @@ module ptp_servo_axil (
     output logic signed [63:0] step_ns,
 
     // Interrupt-style pulse when a sample finishes
-    output logic               sample_done
+    output logic               sample_done,
+
+    // Status from the adjustable clock (tie to 0 if there is no clock)
+    input  logic [31:0]        clk_epoch,          // clk domain
+    input  logic               clk_tx_time_valid,  // clk domain
+    input  logic               clk_rx_time_valid,  // RX clock domain: synchronized here
+    input  logic               clk_step_busy,      // clk domain
+    input  logic               clk_step_overrun,   // clk domain
+    input  logic               clk_cmd_error       // clk domain, 1-cycle pulse
 );
 
-    localparam logic [31:0] VERSION         = 32'h5054_5331;
+    localparam logic [31:0] VERSION         = 32'h5054_5332;   // "PTS2": adds CLK_* registers
     localparam logic [31:0] KP_RESET        = 32'd3006493;   // ~0.7 ppb/ns (exact would be 3006477; 6 ppm off)
     localparam logic [31:0] KI_RESET        = 32'd1288497;   // ~0.3 ppb/ns (exact would be 1288490; 5 ppm off)
     localparam logic [31:0] MAX_FREQ_RESET  = 32'd13107200;  // 200 ppm
@@ -89,6 +107,16 @@ module ptp_servo_axil (
     logic [31:0] sw_step_lo;
     logic        done_sticky, overrun_sticky;
     logic        start;
+
+    // Clock status
+    (* ASYNC_REG = "TRUE" *) logic [1:0] rx_valid_sync;
+    logic        clk_err_sticky;
+    logic [31:0] clk_err_cnt;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) rx_valid_sync <= '0;
+        else        rx_valid_sync <= {rx_valid_sync[0], clk_rx_time_valid};
+    end
 
     // ------------------------------------------------------------------
     // Core
@@ -167,6 +195,8 @@ module ptp_servo_axil (
             sw_step_lo      <= '0;
             done_sticky     <= 1'b0;
             overrun_sticky  <= 1'b0;
+            clk_err_sticky  <= 1'b0;
+            clk_err_cnt     <= '0;
             start           <= 1'b0;
             s_axil_bvalid   <= 1'b0;
             freq_valid      <= 1'b0;
@@ -182,6 +212,9 @@ module ptp_servo_axil (
             sample_done <= core_result_valid;
 
             if (core_result_valid) done_sticky <= 1'b1;
+
+            // A W1C write in the same cycle as a new error loses to the error (below).
+            if (clk_cmd_error && clk_err_cnt != '1) clk_err_cnt <= clk_err_cnt + 1;
 
             // core -> clock
             if (core_freq_valid) begin
@@ -255,9 +288,14 @@ module ptp_servo_axil (
                             step_ns    <= {wd, sw_step_lo};
                         end
                     end
+                    6'h24: begin // CLK_STATUS (W1C)
+                        if (s_axil_wstrb[0] && wd[4]) clk_err_sticky <= 1'b0;
+                    end
                     default: ;
                 endcase
             end
+
+            if (clk_cmd_error) clk_err_sticky <= 1'b1;
         end
     end
 
@@ -299,6 +337,10 @@ module ptp_servo_axil (
             6'h1E: rd_mux = core_delay[31:0];
             6'h1F: rd_mux = core_delay[63:32];
             6'h21: rd_mux = sw_step_lo;
+            6'h23: rd_mux = clk_epoch;
+            6'h24: rd_mux = {27'd0, clk_err_sticky, clk_step_overrun, clk_step_busy,
+                             rx_valid_sync[1], clk_tx_time_valid};
+            6'h25: rd_mux = clk_err_cnt;
             default: rd_mux = '0;
         endcase
     end

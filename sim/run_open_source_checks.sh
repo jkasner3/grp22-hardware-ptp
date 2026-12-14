@@ -30,10 +30,12 @@ echo "===== FUNCTIONAL REGRESSION ====="
 for tb in \
     tb_ptp_servo_core \
     tb_ptp_servo_axil \
+    tb_ptp_servo_vectors \
     tb_ptp_clock_commands \
     tb_ptp_clock \
     tb_ptp_servo_clock_top \
-    tb_ptp_cmac_clock
+    tb_ptp_cmac_clock \
+    tb_ptp_cmac_clock_rxfast
 do
     echo "Running $tb"
 
@@ -45,7 +47,7 @@ do
         rtl/*.sv "tb/$tb.sv" \
         > "reports/${tb}_final_build.log" 2>&1
 
-    "$build/V$tb" | tee "reports/${tb}_final_sim.log"
+    "$build/V$tb" "+VECTORS=$root/tb/vectors/servo_core_vectors.hex" | tee "reports/${tb}_final_sim.log"
 
     grep -q 'ALL TESTS PASSED' \
         "reports/${tb}_final_sim.log"

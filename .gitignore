@@ -17,3 +17,6 @@ xsim.dir/
 
 # Personal Claude Code settings
 .claude/settings.local.json
+
+# Python
+__pycache__/

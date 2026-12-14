@@ -1,0 +1,2 @@
+# Test vectors are read byte-exact by xsim/Verilator: keep LF on every OS
+tb/vectors/*.hex text eol=lf

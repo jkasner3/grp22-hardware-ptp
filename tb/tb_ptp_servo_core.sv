@@ -275,7 +275,16 @@ module tb_ptp_servo_core;
         run_loop(60, 60, 1'b0);
         check(n_steps == 0, "no step expected before the jump");
         s_rel += 1.0e6;                         // slave jumps 1 ms ahead
-        run_loop(80, 40, 1'b0);
+        run_loop(1, 1, 1'b0);                   // the sample that steps
+        check(n_steps == 1, "the jump should cause exactly one step");
+        // The re-step must keep the learned frequency (integrator), as linuxptp does.
+        // Clearing it would let the 20 ppm error run free: ~20 us after one sample.
+        worst_tail = 0.0;
+        run_loop(10, 0, 1'b0);
+        $display("  worst |offset| over the 10 samples after the step = %.1f ns", worst_tail);
+        check(worst_tail < 100.0, $sformatf("frequency lost on the re-step: %.1f ns", worst_tail));
+        worst_tail = 0.0;
+        run_loop(70, 30, 1'b0);
         $display("  steps=%0d worst |offset| over last 40 samples = %.1f ns", n_steps, worst_tail);
         check(n_steps == 1, "the jump should cause exactly one step");
         check(worst_tail < 25.0, $sformatf("did not re-converge: %.1f ns", worst_tail));

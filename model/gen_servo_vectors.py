@@ -120,6 +120,10 @@ def closed_loop(w, rng):
         dict(drift=-90_000, s_base=1_700_000_000, s_rel0=1e6, n=60,
              cfg=dict(step_thresh=100_000)),
         dict(drift=20_000, s_base=1_700_000_000, s_rel0=200, n=200, jitter=40, wander=2.0),
+        # Re-step after lock with a learned frequency: the slave's time jumps 1 ms at
+        # sample 40. The integrator must survive the step (TB test 6).
+        dict(drift=-40_000, s_base=1_700_000_000, s_rel0=3_000, n=80, jump_at=40,
+             cfg=dict(step_thresh=100_000)),
     ]
     for c in cases:
         w.config(enabled=True, kp=KP_DEFAULT, ki=KI_DEFAULT, max_freq=MAX_FREQ_DEFAULT,
@@ -128,7 +132,9 @@ def closed_loop(w, rng):
         w.reset()
         loop = Loop(w.servo, c["drift"], s_base=c["s_base"], s_rel0=c["s_rel0"],
                     jitter_ns=c.get("jitter", 4), wander_ppb=c.get("wander", 0.0), rng=rng)
-        for _ in range(c["n"]):
+        for i in range(c["n"]):
+            if i == c.get("jump_at"):
+                loop.s_rel += 1e6
             _, ts, r = loop.step()
             w.record(ts, r)
 

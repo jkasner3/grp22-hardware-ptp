@@ -10,6 +10,7 @@ Owner: Joe. Files:
 | `tb/tb_ptp_servo_axil.sv` | Self-checking testbench for the register block |
 | `tb/tb_ptp_servo_vectors.sv` | RTL vs. bit-accurate Python model, 3125 vectors (`tb/vectors/servo_core_vectors.hex`) |
 | `tb/tb_ptp_cmac_clock_rxfast.sv` | Sathya's TX→RX ToD copy with the RX clock running *faster* than TX |
+| `tb/tb_ptp_clock_equiv.sv` | Timing-restructured `ptp_clock` == Sathya's original, cycle for cycle |
 | `model/ptp_servo_ref.py` | Bit-accurate Python model of `ptp_servo_core` (same widths, rounding, saturation) |
 | `model/clock_loop.py` | Closed-loop master/slave clock plant (port of the core TB's model, plus wander) |
 | `model/gen_servo_vectors.py` | Writes the RTL-vs-model vector file (`--check` = is the committed file current?) |
@@ -17,6 +18,7 @@ Owner: Joe. Files:
 | `model/test_ptp_servo_ref.py` | Python unit tests for the model |
 | `sim/run_sim.ps1` | Runs **all** testbenches in Vivado xsim (servo + Sathya's clock) |
 | `sim/synth_check.tcl` | Out-of-context synth + place & route timing check on the U55C part (servo only) |
+| `sim/synth_integrated.tcl` + `sim/ptp_clock_cdc.xdc` | Same for the integrated design (servo + clock, TX and RX clocks, CDC constraints) |
 
 Sathya's adjustable clock (`rtl/ptp_clock*.sv`, `rtl/ptp_cmac_clock.sv`, `rtl/ptp_servo_clock_top.sv`)
 is described under [Integration with the adjustable clock](#integration-with-the-adjustable-clock).
@@ -73,9 +75,9 @@ respond until `tx_clk` runs and `arst` is released.
 
 | Block | What it does |
 |---|---|
-| `ptp_clock` | ToD counter: `{seconds[47:0], subsecond ns Q32.32}`, adds `NOMINAL_INC_Q32 + rate` every cycle. Nominal 13327413670 = 3.1030303 ns. Rate limit ±`MAX_RATE_ADJ_Q32` (else `cmd_error`). Each step bumps `phase_epoch`. |
+| `ptp_clock` | ToD counter: `{seconds[47:0], subsecond ns Q32.32}`, adds `NOMINAL_INC_Q32 + rate` every cycle. Restructured for timing: see [Timing fixes](#timing-fixes-to-sathyas-clock). Nominal 13327413670 = 3.1030303 ns. Rate limit ±`MAX_RATE_ADJ_Q32` (else `cmd_error`). Each step bumps `phase_epoch`. |
 | `ptp_clock_commands` | `freq_scaled_ppm` → per-cycle rate (one multiply by `incr0·2^16/1e6`, 2 cycles). `step_ns` → (seconds, ns) by a 64-cycle restoring divide (~200 ns); a step arriving mid-divide is dropped and sets sticky `step_overrun`. The servo sends at most one step per sample, so this can't happen in normal use. |
-| `ptp_cmac_clock` | Drives `ctl_tx_systemtimerin` from the TX counter and keeps a copy on `rx_serdes_clk0` for `ctl_rx_systemtimerin`. `{epoch, rate, ToD}` crosses by req/ack handshake every `SYNC_INTERVAL` = 1024 TX cycles (and on any step/rate change), plus 4.5 cycles of latency compensation. The RX counter free-runs between updates. |
+| `ptp_cmac_clock` | Drives `ctl_tx_systemtimerin` from the TX counter and keeps a copy on `rx_serdes_clk0` for `ctl_rx_systemtimerin`. `{epoch, rate, ToD}` crosses by req/ack handshake every `SYNC_INTERVAL` = 1024 TX cycles (and on any step/rate change), plus 5.5 cycles of latency compensation (`CDC_COMP_Q32`). The RX counter free-runs between updates. |
 
 **RX-copy slew limit (checked here).** Within one epoch the RX copy never goes backwards. If it
 is ahead at an update, it holds for one cycle. So it can be pulled back by at most one tick per
@@ -163,7 +165,7 @@ The professor noted that clock correction is usually done in software. The block
 Run from the repo root (needs Vivado; default path `C:\Xilinx\Vivado\2022.2\bin`, override with `$env:VIVADO_BIN`):
 
 ```
-powershell -ExecutionPolicy Bypass -File sim\run_sim.ps1                    # all 8 testbenches
+powershell -ExecutionPolicy Bypass -File sim\run_sim.ps1                    # all 9 testbenches
 powershell -ExecutionPolicy Bypass -File sim\run_sim.ps1 -Which core,vectors  # a subset
 python -m unittest discover -s model -p "test_*.py"                        # Python model tests
 ```
@@ -178,6 +180,7 @@ PATH, `run_sim.ps1` first checks that the committed vector file matches the mode
 | `tb_ptp_servo_vectors` | RTL == Python model, bit for bit, 3125 vectors | pass, 0 mismatches |
 | `tb_ptp_clock_commands` | freq → rate, step → (s, ns) | pass |
 | `tb_ptp_clock` | ToD counter, set / step / rate | pass |
+| `tb_ptp_clock_equiv` | restructured `ptp_clock` vs. original, 300k random cycles × 2 increments | pass, 0 mismatches |
 | `tb_ptp_servo_clock_top` | servo + clock through AXI-Lite | pass |
 | `tb_ptp_cmac_clock` | TX→RX ToD copy, RX 500 ppm slower | pass |
 | `tb_ptp_cmac_clock_rxfast` | TX→RX ToD copy, RX 500 ppm faster, rate change + step | pass, worst skew 6 ns |
@@ -208,8 +211,37 @@ The closed-loop model is behavioral. The master and slave clocks have independen
 
 **Implementation** (`sim/synth_check.tcl`, out-of-context on `xcu55c-fsvh2892-2L-e` at 322.27 MHz): routes with **WNS +0.353 ns**, ~1.9k LUTs, ~1.8k FFs, 16 DSP48E2 (~0.2% of the device).
 
-The integrated design (`sim/synth_integrated.tcl`, servo + clock, two 322 MHz clocks) has **not**
-been timing-checked yet.
+**Integrated design** (`sim/synth_integrated.tcl`, servo + clock, TX and RX both at 322.27 MHz,
+CDC constrained by `sim/ptp_clock_cdc.xdc`): routes with **WNS +0.065 ns (tx_clk), +0.772 ns (rx_clk)**,
+WHS +0.021 ns, 3470 LUTs, 3287 FFs, 20 DSPs. Before the fixes below it failed: tx −1.537 ns
+(114 endpoints), rx −0.650 ns. The CDC report has no criticals: 2 synchronized control bits (CDC-3)
+and the 177-bit handshake payload (CDC-15, the expected "held stable, captured on a synchronized
+enable" pattern), each crossing with set_max_delay -datapath_only of one period (slack +2.46 / +2.82 ns).
+The worst TX path is now the servo's own integrator add (11 levels), not the clock.
+
+### Timing fixes to Sathya's clock
+
+Two paths failed and both are fixed without changing behavior that the testbenches check. **Sathya:
+please review.**
+
+1. **`ptp_clock` tick/step (tx −1.54 ns, 27 levels).** The original added the increment (and step), then
+   compared with 1 s, then subtracted 1 s: three carry chains in series. The new version keeps four
+   registered increments `inc_k[k] = increment − (k−1)·1 s`, updated when a rate is accepted. Each
+   cycle it computes all candidates (`sub + inc_k[k] (+ step)`) in parallel and picks one by sign bits,
+   so it's one adder deep plus a mux. Set, step and rate still take effect on the same edge as before.
+   `tb_ptp_clock_equiv` proves it's **cycle-for-cycle identical** to the original (a verbatim copy is in
+   the testbench). It covers every output on 300k random cycles of sets, steps, rate changes and
+   resets, with out-of-range values, ns at the rollover and seconds at 2^48−1 (where the original wraps,
+   and so does the new one), for two nominal increments. Removing the 2^48 wrap handling from the
+   new version gives 140k mismatching cycles, so the test can fail.
+2. **`ptp_cmac_clock` RX update (rx −0.65 ns, 19–22 levels).** The latency compensation (add, compare
+   with 1 s, subtract) and the 112-bit `set_monotonic` compare fed `rx_clock_inst` in the same cycle as
+   the payload capture. Now the compensation uses two parallel adders and the result, the rate, the
+   epoch and the monotonic flag are registered one cycle (`rx_apply`) before they're applied.
+   `rx_phase_epoch` and `rx_time_valid` change on that same edge, so they still describe what's in
+   `ctl_rx_systemtimerin`. The extra cycle is added to `CDC_COMP_Q32` (4.5 → 5.5 ticks), in
+   `ptp_cmac_clock` and `ptp_servo_clock_top`. Skew in `tb_ptp_cmac_clock` and `_rxfast` is the same as
+   before (worst 6 ns at RX +500 ppm).
 
 ## Gain tuning
 
@@ -246,5 +278,6 @@ RTL. Use `model/ptp_servo_ref.py` for anything that should predict the hardware.
 - Confirm the CMAC timestamp format and how t2/t3 come out (PG203). If t2/t3 are fed straight from hardware instead of through firmware, add a direct sample port. The core already has a valid/ready sample interface.
 - Retune KP/KI with the real link jitter (see [Gain tuning](#gain-tuning)).
 - The AXI-Lite port now runs on `tx_clk`: whoever builds the block design needs an AXI clock converter from the processor/PCIe clock.
-- Run `sim/synth_integrated.tcl` and record timing for the integrated design.
+- TX timing margin in the integrated build is thin (+65 ps). If the real CMAC design adds routing pressure, pipeline the servo's integrator add first (it's the worst path now).
+- Sathya to review the `ptp_clock` / `ptp_cmac_clock` timing restructure (see [Timing fixes](#timing-fixes-to-sathyas-clock)).
 - Possible extras: path-delay averaging filter, outlier rejection, a two-sample frequency estimate before lock (as linuxptp does).

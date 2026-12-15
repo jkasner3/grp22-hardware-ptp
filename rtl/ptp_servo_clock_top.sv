@@ -4,7 +4,7 @@ module ptp_servo_clock_top #(
     parameter logic [63:0] RATE_COEFF_Q32 = (NOMINAL_INC_Q32 * 64'd1024 + 64'd7812) / 64'd15625,
     parameter integer SYNC_INTERVAL = 1024,
     parameter integer RX_TIMEOUT_CYCLES = 8192,
-    parameter logic [63:0] CDC_COMP_Q32 = (NOMINAL_INC_Q32 * 64'd9) / 64'd2
+    parameter logic [63:0] CDC_COMP_Q32 = (NOMINAL_INC_Q32 * 64'd11) / 64'd2   // see ptp_cmac_clock
 )(
     input logic         tx_clk, rx_serdes_clk0,arst,
     input  logic [7:0]  s_axil_awaddr,

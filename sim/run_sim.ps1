@@ -3,7 +3,7 @@
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File sim\run_sim.ps1 [-Which <name>[,<name>...]]
 #
-#   all (default) | core | axil | vectors | commands | clock | integrated | cdc | cdc_rxfast
+#   all (default) | core | axil | vectors | commands | clock | clock_equiv | integrated | cdc | cdc_rxfast
 #
 # Set $env:VIVADO_BIN if Vivado is not at C:\Xilinx\Vivado\2022.2\bin.
 # If Python is on PATH, the RTL-vs-model vector file is first checked for staleness
@@ -22,6 +22,7 @@ $tbs = [ordered]@{
     vectors    = "tb_ptp_servo_vectors"       # RTL vs. bit-accurate Python model
     commands   = "tb_ptp_clock_commands"      # freq / step conversion
     clock      = "tb_ptp_clock"               # adjustable ToD counter
+    clock_equiv = "tb_ptp_clock_equiv"        # restructured counter == original, cycle for cycle
     integrated = "tb_ptp_servo_clock_top"     # servo + clock through AXI-Lite
     cdc        = "tb_ptp_cmac_clock"          # TX->RX ToD copy, RX slower
     cdc_rxfast = "tb_ptp_cmac_clock_rxfast"   # TX->RX ToD copy, RX faster

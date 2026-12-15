@@ -33,6 +33,7 @@ for tb in \
     tb_ptp_servo_vectors \
     tb_ptp_clock_commands \
     tb_ptp_clock \
+    tb_ptp_clock_equiv \
     tb_ptp_servo_clock_top \
     tb_ptp_cmac_clock \
     tb_ptp_cmac_clock_rxfast

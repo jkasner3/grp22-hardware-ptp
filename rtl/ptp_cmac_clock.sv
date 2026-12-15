@@ -5,7 +5,9 @@ module ptp_cmac_clock #(
     parameter logic [63:0] RATE_COEFF_Q32 = (NOMINAL_INC_Q32 * 64'd1024 + 64'd7812) / 64'd15625,
     parameter integer SYNC_INTERVAL = 1024,
     parameter integer RX_TIMEOUT_CYCLES = 8192,
-    parameter logic [63:0] CDC_COMP_Q32 = (NOMINAL_INC_Q32 * 64'd9) / 64'd2
+    // TX sample -> RX counter latency: 2-flop req sync + capture + compensation register
+    // + apply = 5.5 cycles on average (was 4.5 before the compensation was registered).
+    parameter logic [63:0] CDC_COMP_Q32 = (NOMINAL_INC_Q32 * 64'd11) / 64'd2
 )(
     input logic tx_clk,
     input logic rx_serdes_clk0,
@@ -102,13 +104,16 @@ module ptp_cmac_clock #(
     assign rx_phase_epoch = rx_last_epoch;
     logic [TIMEOUT_W-1:0] rx_age;
     logic rx_clock_valid;
-    logic [64:0] compensated_sum, compensated_normalized;
     logic [47:0] compensated_seconds;
     logic [111:0] compensated_time;
     logic [111:0] rx_q32_unused;
     logic signed [31:0] rx_rate_unused;
     logic [31:0] rx_epoch_unused;
     logic rx_error_unused;
+    logic rx_apply, rx_mono;            // registered set (see below)
+    logic [31:0] rx_set_epoch;
+    logic [111:0] rx_set_time;
+    logic signed [31:0] rx_set_rate;
     assign rx_time_valid = rx_clock_valid && (rx_age < TIMEOUT_LIMIT) && !rx_rst;
 
     always_ff @(posedge rx_serdes_clk0) begin
@@ -127,8 +132,10 @@ module ptp_cmac_clock #(
                 rx_pending <= 1'b1;
                 ack <= req_sync[1];
             end
-            if (rx_pending) begin
-                rx_last_epoch <= rx_payload[175:144];
+            // Epoch and validity change on the edge the new time is applied, so
+            // rx_phase_epoch / rx_time_valid always describe ctl_rx_systemtimerin.
+            if (rx_apply) begin
+                rx_last_epoch <= rx_set_epoch;
                 rx_age <= '0;
             end else if (rx_age < TIMEOUT_LIMIT) begin
                 rx_age <= rx_age + 1'b1;
@@ -136,24 +143,44 @@ module ptp_cmac_clock #(
         end
     end
 
+    // Latency compensation, registered (timing): sub + COMP and sub + COMP - 1 s are
+    // computed in parallel and the sign picks one. The monotonic flag, rate and epoch
+    // are captured in the same cycle; rx_last_epoch only moves when the set is applied.
+    localparam logic signed [65:0] COMP0 = $signed({2'b00,CDC_COMP_Q32});
+    localparam logic signed [65:0] COMP1 = COMP0 - $signed({1'b0,SECOND_Q32});
+    logic signed [65:0] comp0, comp1;
     always_comb begin
-        compensated_sum = {1'b0,rx_payload[63:0]} + {1'b0,CDC_COMP_Q32};
-        compensated_seconds = rx_payload[111:64];
-        compensated_normalized = compensated_sum;
-        if (compensated_sum >= SECOND_Q32) begin
-            compensated_normalized = compensated_sum - SECOND_Q32;
-            compensated_seconds = compensated_seconds + 48'd1;
+        comp0 = $signed({2'b00,rx_payload[63:0]}) + COMP0;   // two independent adders
+        comp1 = $signed({2'b00,rx_payload[63:0]}) + COMP1;
+        compensated_seconds = comp1[65] ? rx_payload[111:64] : rx_payload[111:64] + 48'd1;
+        compensated_time = {compensated_seconds, comp1[65] ? comp0[63:0] : comp1[63:0]};
+    end
+
+    always_ff @(posedge rx_serdes_clk0) begin
+        if (rx_rst) begin
+            rx_apply <= 1'b0;
+            rx_mono <= 1'b0;
+            rx_set_epoch <= '0;
+            rx_set_time <= '0;
+            rx_set_rate <= '0;
+        end else begin
+            rx_apply <= rx_pending;
+            if (rx_pending) begin
+                rx_mono <= rx_time_valid && (rx_last_epoch == rx_payload[175:144]);
+                rx_set_epoch <= rx_payload[175:144];
+                rx_set_time <= compensated_time;
+                rx_set_rate <= $signed(rx_payload[143:112]);
+            end
         end
-        compensated_time = {compensated_seconds,compensated_normalized[63:0]};
     end
 
     ptp_clock #(.NOMINAL_INC_Q32(NOMINAL_INC_Q32),
                 .MAX_RATE_ADJ_Q32(MAX_RATE_ADJ_Q32)) rx_clock_inst (
-                    .clk(rx_serdes_clk0),.rst(rx_rst),.set_valid(rx_pending),
-                    .set_time_q32(compensated_time),
-                    .set_monotonic(rx_time_valid && (rx_last_epoch == rx_payload[175:144])),
-                    .step_valid(1'b0),.step_seconds(48'sd0),.step_ns(32'sd0),.rate_valid(rx_pending),
-                    .rate_adj_q32($signed(rx_payload[143:112])),.time_q32(rx_q32_unused),
+                    .clk(rx_serdes_clk0),.rst(rx_rst),.set_valid(rx_apply),
+                    .set_time_q32(rx_set_time),
+                    .set_monotonic(rx_mono),
+                    .step_valid(1'b0),.step_seconds(48'sd0),.step_ns(32'sd0),.rate_valid(rx_apply),
+                    .rate_adj_q32(rx_set_rate),.time_q32(rx_q32_unused),
                     .time_tod(ctl_rx_systemtimerin),.time_valid(rx_clock_valid),
                     .active_rate_q32(rx_rate_unused),.phase_epoch(rx_epoch_unused),
                     .cmd_error(rx_error_unused)

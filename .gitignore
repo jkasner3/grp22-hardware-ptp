@@ -7,9 +7,20 @@ Thumbs.db
 .env
 .env.*
 
+# Vivado / xsim outputs
+sim/build/
+*.jou
+*.log
+*.pb
+xsim.dir/
+.Xil/
+
 # Personal Claude Code settings
 .claude/settings.local.json
 
 # Test builds
 tests/cosim/build/
 *.exe
+
+# Python
+__pycache__/

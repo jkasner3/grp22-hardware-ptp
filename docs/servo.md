@@ -18,6 +18,7 @@ Owner: Joe. Files:
 | `model/test_ptp_servo_ref.py` | Python unit tests for the model |
 | `sim/run_sim.ps1` | Runs **all** testbenches in Vivado xsim (servo + Sathya's clock) |
 | `tests/system/` | End-to-end system simulation: master + link + CMAC timestamping + real firmware (DPI-C) + RTL, closed loop ([below](#end-to-end-system-simulation)) |
+| `docs/report_results.md`, `docs/figures/` | Results, tables and figures for the final report (`make_figures.py` regenerates the figures) |
 | `sim/synth_check.tcl` | Out-of-context synth + place & route timing check on the U55C part (servo only) |
 | `sim/synth_integrated.tcl` + `sim/ptp_clock_cdc.xdc` | Same for the integrated design (servo + clock, TX and RX clocks, CDC constraints) |
 

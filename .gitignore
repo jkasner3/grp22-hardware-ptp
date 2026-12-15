@@ -18,5 +18,9 @@ xsim.dir/
 # Personal Claude Code settings
 .claude/settings.local.json
 
+# Test builds
+tests/cosim/build/
+*.exe
+
 # Python
 __pycache__/

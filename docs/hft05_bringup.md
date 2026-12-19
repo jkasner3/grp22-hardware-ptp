@@ -17,12 +17,10 @@ source ~/.bashrc
 git clone https://github.com/jkasner3/grp22-hardware-ptp.git ~/grp22-hardware-ptp
 cd ~/grp22-hardware-ptp
 ```
-Check the platform's QSFP1 and free-running clock names against `hw/vitis/connectivity_qsfp1.cfg`.
-The QSFP reference clock must be the 161.1328125 MHz one:
-```bash
-source /tools/Xilinx/2025.1/Vitis/settings64.sh
-platforminfo -p /opt/xilinx/platforms/xilinx_u55c_gen3x16_xdma_3_202210_1/xilinx_u55c_gen3x16_xdma_3_202210_1.xpfm | grep -i -E -A3 "qsfp1|freerun"
-```
+The platform's interface names in `hw/vitis/connectivity_qsfp1.cfg` were checked against
+`/opt/xilinx/platforms/xilinx_u55c_gen3x16_xdma_3_202210_1/hw/hw.xsa` on hft05 (QSFP1 lanes
+`io_gt_qsfp1_00`, reference clock `io_clk_qsfp1_refclka_00`, free-running clock
+`ii_level0_wire/ulp_m_aclk_freerun_ref_00`).
 
 ## 1. Build the kernel (2–3 hours, no card needed)
 ```bash

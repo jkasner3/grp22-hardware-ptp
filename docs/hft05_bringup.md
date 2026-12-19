@@ -21,7 +21,7 @@ Check the platform's QSFP1 and free-running clock names against `hw/vitis/connec
 The QSFP reference clock must be the 161.1328125 MHz one:
 ```bash
 source /tools/Xilinx/2025.1/Vitis/settings64.sh
-platforminfo -p xilinx_u55c_gen3x16_xdma_3_202210_1 | grep -i -E -A3 "qsfp1|freerun"
+platforminfo -p /opt/xilinx/platforms/xilinx_u55c_gen3x16_xdma_3_202210_1/xilinx_u55c_gen3x16_xdma_3_202210_1.xpfm | grep -i -E -A3 "qsfp1|freerun"
 ```
 
 ## 1. Build the kernel (2–3 hours, no card needed)

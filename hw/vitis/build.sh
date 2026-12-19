@@ -7,7 +7,9 @@ set -euo pipefail
 QSFP=${1:-1}
 MODE=${2:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
-PLATFORM=${PLATFORM:-xilinx_u55c_gen3x16_xdma_3_202210_1}
+# Full path to the .xpfm: on hft05 the name alone resolves twice (PLATFORM_REPO_PATHS
+# and the default search path both hold /opt/xilinx/platforms) and v++ refuses it.
+PLATFORM=${PLATFORM:-/opt/xilinx/platforms/xilinx_u55c_gen3x16_xdma_3_202210_1/xilinx_u55c_gen3x16_xdma_3_202210_1.xpfm}
 VITIS_SETTINGS=${VITIS_SETTINGS:-/tools/Xilinx/2025.1/Vitis/settings64.sh}
 
 if [ -z "${XILINXD_LICENSE_FILE:-}" ]; then

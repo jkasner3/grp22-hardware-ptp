@@ -61,7 +61,8 @@ set_property interface_mode slave $bi
 foreach {logical physical} {CLK_P gt_ref_clk_p CLK_N gt_ref_clk_n} {
     set_property physical_name $physical [ipx::add_port_map $logical $bi]
 }
-set_property value 161132812 [ipx::add_bus_parameter FREQ_HZ $bi]
+# No FREQ_HZ: the platform's QSFP clock interfaces carry the 100 MHz default, and a
+# fixed 161132812 here can fail v++'s frequency check. ptp_krnl.xdc sets the real period.
 
 if {![llength [ipx::get_bus_interfaces -quiet clk_gt_freerun -of_objects $core]]} {
     ipx::infer_bus_interface clk_gt_freerun xilinx.com:signal:clock_rtl:1.0 $core

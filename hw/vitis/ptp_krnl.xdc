@@ -1,3 +1,11 @@
+# QSFP reference clock: 161.1328125 MHz (U55C qsfp<N>_refclk0). The platform's clock
+# interface carries only the 100 MHz default, and Vivado derives the CMAC's 322 MHz
+# GT clocks from this period, so define it unless the platform already did.
+set refclk_net [get_nets -quiet -hierarchical -filter {NAME =~ "*subsys/gt_ref_clk_p"}]
+if {[llength $refclk_net] == 1 && ![llength [get_clocks -quiet -of_objects $refclk_net]]} {
+    create_clock -name ptp_qsfp_refclk -period 6.206 $refclk_net
+}
+
 # CDC constraints for the PTP kernel: hw/ptp_cmac_cdc.xdc with hierarchical net
 # lookups, so they hold whether Vivado applies them scoped to the kernel or to the
 # whole Vitis design. See that file for the reasoning (tx_clk = gt_txusrclk2,

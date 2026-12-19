@@ -28,8 +28,10 @@ itself. The clean fix is `sudo apt install unzip libtinfo5 libncurses5`.)
 
 The platform's interface names in `hw/vitis/connectivity_qsfp1.cfg` were checked against
 `/opt/xilinx/platforms/xilinx_u55c_gen3x16_xdma_3_202210_1/hw/hw.xsa` on hft05 (QSFP1 lanes
-`io_gt_qsfp1_00`, reference clock `io_clk_qsfp1_refclka_00`, free-running clock
-`ii_level0_wire/ulp_m_aclk_freerun_ref_00`).
+`io_gt_qsfp1_00`, reference clock `io_clk_qsfp1_refclka_00`). The CMAC's 100 MHz init clock is requested
+with `[clock] freqHz` (v++ auto-connects kernel clock pins; an explicit connect fails).
+Builds use Vitis 2024.2 (`/tools/Xilinx/Vitis/2024.2`): with 2025.1 the 2022 U55C platform's
+encrypted clock adapter IP failed synthesis (Synth 8-5809).
 
 ## 1. Build the kernel (2–3 hours, no card needed)
 ```bash

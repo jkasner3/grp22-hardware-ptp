@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # Full path to the .xpfm: on hft05 the name alone resolves twice (PLATFORM_REPO_PATHS
 # and the default search path both hold /opt/xilinx/platforms) and v++ refuses it.
 PLATFORM=${PLATFORM:-/opt/xilinx/platforms/xilinx_u55c_gen3x16_xdma_3_202210_1/xilinx_u55c_gen3x16_xdma_3_202210_1.xpfm}
-VITIS_SETTINGS=${VITIS_SETTINGS:-/tools/Xilinx/2025.1/Vitis/settings64.sh}
+VITIS_SETTINGS=${VITIS_SETTINGS:-/tools/Xilinx/Vitis/2024.2/settings64.sh}
 
 if [ -z "${XILINXD_LICENSE_FILE:-}" ]; then
     echo "Set XILINXD_LICENSE_FILE (port@license-server) first: the CMAC needs it for the bitstream." >&2
@@ -19,7 +19,7 @@ fi
 source "$VITIS_SETTINGS"
 source /opt/xilinx/xrt/setup.sh > /dev/null
 
-# Ubuntu 22.04 (hft05) lacks two things Vivado/v++ 2025.1 need and a regular user
+# Ubuntu 22.04 (hft05) lacks two things Vivado/v++ need and a regular user
 # cannot apt-install: the old ncurses libraries (libtinfo.so.5, libncurses.so.5) and
 # unzip. Link the .so.6 libraries under the old names in a private folder; for unzip,
 # see docs/hft05_bringup.md (apt download + dpkg -x into ~/bin).

@@ -8,7 +8,7 @@ Owner: Joe. Files:
 | `rtl/ptp_servo_axil.sv` | AXI4-Lite register block around the core (what firmware talks to) |
 | `tb/tb_ptp_servo_core.sv` | Self-checking testbench: exact math vectors + closed-loop clock model |
 | `tb/tb_ptp_servo_axil.sv` | Self-checking testbench for the register block |
-| `tb/tb_ptp_servo_vectors.sv` | RTL vs. bit-accurate Python model, 3125 vectors (`tb/vectors/servo_core_vectors.hex`) |
+| `tb/tb_ptp_servo_vectors.sv` | RTL vs. bit-accurate Python model, 3224 vectors (`tb/vectors/servo_core_vectors.hex`) |
 | `tb/tb_ptp_cmac_clock_rxfast.sv` | Sathya's TX→RX ToD copy with the RX clock running *faster* than TX |
 | `tb/tb_ptp_clock_equiv.sv` | Timing-restructured `ptp_clock` == Sathya's original, cycle for cycle |
 | `model/ptp_servo_ref.py` | Bit-accurate Python model of `ptp_servo_core` (same widths, rounding, saturation) |
@@ -17,6 +17,8 @@ Owner: Joe. Files:
 | `model/tune_gains.py` | KP/KI sweep on the model across jitter / wander conditions |
 | `model/test_ptp_servo_ref.py` | Python unit tests for the model |
 | `sim/run_sim.ps1` | Runs **all** testbenches in Vivado xsim (servo + Sathya's clock) |
+| `tests/system/` | End-to-end system simulation: master + link + CMAC timestamping + real firmware (DPI-C) + RTL, closed loop ([below](#end-to-end-system-simulation)) |
+| `docs/report_results.md`, `docs/figures/` | Results, tables and figures for the final report (`make_figures.py` regenerates the figures) |
 | `sim/synth_check.tcl` | Out-of-context synth + place & route timing check on the U55C part (servo only) |
 | `sim/synth_integrated.tcl` + `sim/ptp_clock_cdc.xdc` | Same for the integrated design (servo + clock, TX and RX clocks, CDC constraints) |
 
@@ -43,7 +45,7 @@ delay  = ((t2 - t1) + (t4 - t3)) / 2     one-way path delay, ns
 
 and then corrects the FPGA clock:
 
-1. **Step** if the offset is big. Before lock, it steps when |offset| > `FIRST_STEP` (default 20 µs). After lock, it steps when |offset| > `STEP_THRESH` (default 0 = never). A step sends `step_ns = -offset` and resets the integrator.
+1. **Step** if the offset is big. Before lock, it steps when |offset| > `FIRST_STEP` (default 20 µs). After lock, it steps when |offset| > `STEP_THRESH` (default 0 = never). A step sends `step_ns = -offset` and **keeps** the integrator (the learned frequency), as linuxptp does. It's already 0 before the first lock (reset and `servo_reset` clear it). So a re-step after lock, e.g. when the master's time jumps, doesn't throw away the oscillator estimate. (Until 12/14 the step cleared it; the system simulation showed the cost, see below.)
 2. **Otherwise PI**: `freq = -(kp*offset + I)`, with `I += ki*offset`. The integrator and the output are clamped to ±`MAX_FREQ` (anti-windup).
 
 This is the same algorithm and the same default gains (0.7 / 0.3) as linuxptp's `ptp4l` PI servo, so we can compare against it directly.
@@ -177,7 +179,7 @@ PATH, `run_sim.ps1` first checks that the committed vector file matches the mode
 |---|---|---|
 | `tb_ptp_servo_core` | servo math + closed loop (below) | pass |
 | `tb_ptp_servo_axil` | register block (below) | pass |
-| `tb_ptp_servo_vectors` | RTL == Python model, bit for bit, 3125 vectors | pass, 0 mismatches |
+| `tb_ptp_servo_vectors` | RTL == Python model, bit for bit, 3224 vectors | pass, 0 mismatches |
 | `tb_ptp_clock_commands` | freq → rate, step → (s, ns) | pass |
 | `tb_ptp_clock` | ToD counter, set / step / rate | pass |
 | `tb_ptp_clock_equiv` | restructured `ptp_clock` vs. original, 300k random cycles × 2 increments | pass, 0 mismatches |
@@ -186,13 +188,16 @@ PATH, `run_sim.ps1` first checks that the committed vector file matches the mode
 | `tb_ptp_cmac_clock_rxfast` | TX→RX ToD copy, RX 500 ppm faster, rate change + step | pass, worst skew 6 ns |
 
 **RTL vs. model** (`tb_ptp_servo_vectors`). `model/gen_servo_vectors.py` (fixed seed) runs one
-model instance through 6 directed vectors, 6 closed-loop runs (lock-in, epoch-0 step, saturation,
-re-step, ±40 ns jitter with wander), and 60 blocks of random fuzz. The fuzz covers full-range signed
+model instance through 6 directed vectors, 7 closed-loop runs (lock-in, epoch-0 step, saturation,
+first step from 1 ms, ±40 ns jitter with wander, and a 1 ms jump after lock with a learned −40 ppm
+frequency), and 60 blocks of random fuzz. The fuzz covers full-range signed
 gains, `max_freq` ≥ 2^31, seconds saturation, ns fields ≥ 1e9, random `servo_en` and resets. That
-gives 3046 samples (1684 PI updates, 1036 steps, 326 measure-only) and 79 resets. The testbench checks
+gives 3126 samples (1603 PI updates, 1157 steps, 366 measure-only) and 98 resets. The testbench checks
 every output and the exact number of freq/step pulses. To show it can fail: vectors from a model that
-truncates instead of floors the `>>> 16` mismatch at line 130 (1 LSB), and a single corrupted expected
-field is caught. After any change to `ptp_servo_core.sv`, update the model to match and rerun the
+truncates instead of floors the `>>> 16` mismatch (1 LSB), a single corrupted expected field is
+caught, and RTL that clears the integrator on a step mismatches from line 695 (the re-step run).
+Before that run was added, the fuzz never reached a re-step whose next output wasn't saturated, so
+the vectors couldn't tell the two behaviors apart. After any change to `ptp_servo_core.sv`, update the model to match and rerun the
 generator.
 
 **Core testbench** (`tb_ptp_servo_core`), all passing:
@@ -202,7 +207,7 @@ generator.
 3. Closed loop, −30 ppm drift, slave starting at epoch 0: exactly one step, then **worst 6.4 ns**.
 4. +150 ppm drift with no jitter: **worst 1.1 ns**.
 5. Frequency limit: output saturates exactly at −MAX_FREQ.
-6. A 1 ms time jump after lock with STEP_THRESH = 100 µs: one step, re-converges to 6.4 ns.
+6. A 1 ms time jump after lock with STEP_THRESH = 100 µs and +20 ppm drift: exactly one step, the learned frequency survives it (**worst 9.4 ns** over the next 10 samples; clearing the integrator would give 20 µs), then **worst 6.3 ns**.
 7. servo_reset clears lock.
 
 The closed-loop model is behavioral. The master and slave clocks have independent epochs, the slave has a frequency error, there are 500 ns of path delay, 1 Sync/s, and ±4 ns of timestamp jitter. Servo outputs are applied back to the slave clock 2 ms after each Sync.
@@ -242,6 +247,64 @@ please review.**
    `ctl_rx_systemtimerin`. The extra cycle is added to `CDC_COMP_Q32` (4.5 → 5.5 ticks), in
    `ptp_cmac_clock` and `ptp_servo_clock_top`. Skew in `tb_ptp_cmac_clock` and `_rxfast` is the same as
    before (worst 6 ns at RX +500 ppm).
+
+## End-to-end system simulation
+
+`tests/system/` closes the whole loop in one simulation. It needs Vivado (xsim + xsc) and Python 3:
+
+```
+powershell -ExecutionPolicy Bypass -File tests\system\run_system.ps1           # 3 scenarios in parallel, ~4 min
+powershell -ExecutionPolicy Bypass -File tests\system\run_system.ps1 -Quick    # 16 Syncs each, ~1.5 min
+```
+
+| Part | What runs |
+|---|---|
+| Master | Ideal clock (sim time + a TAI-scale epoch). Two-step Sync / Follow_Up, answers Delay_Req with Delay_Resp. Its frame encoder (`ms_build` in `ptp_system_fw.c`) is written from the IEEE 1588 layout, not from `ptp_wire.c`, so the firmware's decoder is tested against an independent encoder. |
+| Link | Delay per direction, 0–2 ns uniform jitter; optional E2E transparent clock adding 0.2–5 µs residence, reported in `correctionField` (split between Sync and Follow_Up, and via Delay_Req → Delay_Resp) |
+| CMAC (stand-in) | RX timestamp = `ctl_rx_systemtimerin` at the first `rx_serdes_clk0` edge after arrival, with `rx_phase_epoch`; TX timestamp = `ctl_tx_systemtimerin` at the departure `tx_clk` edge, with `tx_phase_epoch`, reported 500 ns later |
+| Firmware | The real `ptp_wire.c`, `ptp_exchange.c`, `ptp_servo_drv.c` and `sync_probe.c` in C (DPI-C), as one event loop: Sync starts an exchange, Follow_Up sends the Delay_Req, Delay_Resp/TX timestamp completes the sample, `ptp_servo_submit` sends it to the hardware. Every register access is an AXI-Lite transaction. |
+| RTL | `ptp_servo_clock_top` (servo + register block + adjustable clock + TX→RX copy) at the real 322.27 MHz. The board's TX oscillator is off by the scenario's ppm; `rx_serdes_clk0` is recovered from the master, so it runs at exactly nominal, as on the real link. |
+| Verification probes | After lock the master also sends `verify/` probes; the board echoes them through `sync_probe_echo`, and both sides write `master.csv` / `board.csv` in the lab format, scored by the real `verify/score.py` |
+
+The testbench knows true time. So the pass criterion is the **real** board error (TX and RX ToD minus
+master time, sampled every 16 cycles), not the servo's own estimate. Time is compressed: one Sync every
+2 ms instead of 1 s, with gains 500× linuxptp's (350 / 150 ppb/ns), so the loop gain per sample matches
+1 Sync/s. The same ppm error then means 500× less drift per sample, so this checks the measurement and
+correction chain with real hardware quantization and protocol handling, not the 1 s loop dynamics (that's
+what the model and `tb_ptp_servo_core` do). Outputs per scenario are in `tests/system/build/<name>/`:
+`samples.csv` (servo), `truth.csv` (real error per Sync interval), `master.csv` / `board.csv` (probes).
+
+Results (45 Syncs each; "settled" = after Sync 20, or after Sync 30 for `tc`):
+
+| Scenario | Setup | Steps | Settled board error, TX / RX | Mean error | Probe score (30 probes) |
+|---|---|---|---|---|---|
+| `direct` | osc +80 ppm, 50 ns each way | 1 (epoch 0 → TAI) | **≤ 2.4 / 4.1 ns** | −0.6 ns | PASS: bound (tol 100 ns) and symmetric (tol 10 ns), mean +0.4 ns |
+| `tc` | osc −120 ppm, transparent clock, master time jumps 1 ms at Sync 25 | 2 | **≤ 2.7 / 4.1 ns** | −1.1 ns | PASS both, mean 0.0 ns |
+| `asym` | osc +40 ppm, 80 ns master→board, 40 ns back | 1 | **≤ 3.0 / 4.6 ns** around −20 ns | −20.9 ns | PASS both, mean +0.3 ns |
+
+What it shows:
+
+- **The chain works end to end.** Decode, exchange assembly, correctionField handling (the measured
+  delay stays ~51 ns with up to 5 µs of residence), the driver, the servo, and the clock with its RX copy.
+  Accuracy is a few ns, set by the 3.1 ns clock period and 1 ns ToD resolution. The RX copy is ~1.5 ns
+  worse than TX. Its latency compensation is a fixed 5.5 cycles, but the 2-flop synchronizer's real
+  latency varies by a cycle (3.1 ns) with the clock phase. Running between resyncs at the oscillator's
+  ppm adds only ~0.25 ns (80 ppm × 1024 cycles).
+- **Path asymmetry is invisible to PTP**, as the theory says: the board settles at −(80−40)/2 = −20 ns,
+  and the servo sees ~0. The symmetric probe score reports +0.3 ns too, because the probes share the same
+  link. Only bound mode stays honest: it passes because the real error is inside its [L, U] bounds. In
+  the lab, the link's asymmetry has to be calibrated separately.
+- **It found a servo bug**, now fixed. When the master's time jumped, the re-step cleared the integrator
+  (the learned −120 ppm), and the board drifted 266 ns over 8 samples while relearning it. At 1 Sync/s
+  that's 120 ppm × 1 s ≈ 120 µs. The core now keeps the integrator across a step (see
+  [What it does](#what-it-does)), and the excursion is gone: `tc` settles as fast as `direct`.
+- **The lab measurement procedure works.** Ayush's probe echo, the CSV formats, and `score.py` run unchanged
+  on simulated captures.
+
+Simulation quirks found on the way (xsim 2022.2), in case anyone extends the testbench: xelab crashes
+when a static `always` process forks task calls on its static struct variables, and on a `string`
+initialized from a function call in a nested block of a task reached through a fork. Parallel xsim runs
+of one snapshot share their runtime arguments, so `run_system.ps1` elaborates one snapshot per scenario.
 
 ## Gain tuning
 

@@ -20,6 +20,7 @@ xsim.dir/
 
 # Test builds
 tests/cosim/build/
+tests/system/build/
 *.exe
 
 # Python

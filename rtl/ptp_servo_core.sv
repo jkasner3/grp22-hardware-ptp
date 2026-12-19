@@ -242,10 +242,13 @@ module ptp_servo_core (
                         sample_count  <= sample_count + 1;
                         state         <= S_IDLE;
                     end else if (step_now) begin
-                        // jump the clock by -offset, restart the integrator
+                        // Jump the clock by -offset. The integrator (learned
+                        // frequency) is kept, as linuxptp does: it is already 0
+                        // before the first lock (reset / servo_reset clear it),
+                        // and a re-step after lock (e.g. the master's time
+                        // jumped) should not throw away the oscillator estimate.
                         step_valid    <= 1'b1;
                         step_ns       <= -off_r;
-                        iacc          <= '0;
                         locked        <= 1'b1;
                         last_was_step <= 1'b1;
                         result_valid  <= 1'b1;

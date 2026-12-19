@@ -117,7 +117,7 @@ class ServoCore:
               (self.locked and step_thresh and abs_off > step_thresh)):
             step_valid = True
             self.step = wrap(-off, 64)
-            self.iacc = 0
+            # integrator kept across a step (it is 0 before the first lock)
             self.locked = True
             self.last_was_step = True
         else:

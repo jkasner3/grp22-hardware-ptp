@@ -7,6 +7,8 @@
 | `sync_probe.*` | Echo probes for the independent accuracy measurement (`verify/`) | Ayush |
 | `ptp_servo_regs.h` | Register map of the hardware servo (`rtl/ptp_servo_axil.sv`, VERSION "PTS2") | Joe |
 | `ptp_servo_drv.*` | Glue: finished `ptp_sample` → servo registers → offset/delay/frequency result | Joe |
+| `ptp_mac_drv.*` | Frame mailbox driver: send/receive PTP frames with CMAC timestamps (`rtl/ptp_mac_mailbox.sv`) | Joe |
+| `ptp_client.*` | The slave event loop: mailbox → `ptp_exchange` → servo, Delay_Req, probe echo ([docs/cmac_top.md](../docs/cmac_top.md)) | Joe |
 
 ## Using the servo driver
 

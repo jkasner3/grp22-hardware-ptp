@@ -3,7 +3,7 @@
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File sim\run_sim.ps1 [-Which <name>[,<name>...]]
 #
-#   all (default) | core | axil | vectors | commands | clock | clock_equiv | integrated | cdc | cdc_rxfast
+#   all (default) | core | axil | vectors | commands | clock | clock_equiv | integrated | cdc | cdc_rxfast | nic
 #
 # Set $env:VIVADO_BIN if Vivado is not at C:\Xilinx\Vivado\2022.2\bin.
 # If Python is on PATH, the RTL-vs-model vector file is first checked for staleness
@@ -26,6 +26,7 @@ $tbs = [ordered]@{
     integrated = "tb_ptp_servo_clock_top"     # servo + clock through AXI-Lite
     cdc        = "tb_ptp_cmac_clock"          # TX->RX ToD copy, RX slower
     cdc_rxfast = "tb_ptp_cmac_clock_rxfast"   # TX->RX ToD copy, RX faster
+    nic        = "tb_ptp_nic_core"            # servo + clock + frame mailbox vs. a CMAC model
 }
 
 # Under "powershell -File", "-Which a,b" arrives as one string: split it here.

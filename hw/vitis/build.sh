@@ -16,8 +16,10 @@ if [ -z "${XILINXD_LICENSE_FILE:-}" ]; then
     echo "Set XILINXD_LICENSE_FILE (port@license-server) first: the CMAC needs it for the bitstream." >&2
     exit 1
 fi
+set +u   # the AMD setup scripts read unset variables (e.g. PYTHONPATH in 2024.2)
 source "$VITIS_SETTINGS"
 source /opt/xilinx/xrt/setup.sh > /dev/null
+set -u
 
 # Ubuntu 22.04 (hft05) lacks two things Vivado/v++ need and a regular user
 # cannot apt-install: the old ncurses libraries (libtinfo.so.5, libncurses.so.5) and

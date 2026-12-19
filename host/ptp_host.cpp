@@ -9,8 +9,8 @@
 //
 // Writes <out>/samples.csv (one line per servo sample) and <out>/board.csv
 // (verify/ probe timestamps, the format verify/README.md expects).
-#include "xrt_device.h"
-#include "experimental/xrt_ip.h"
+#include "xrt/xrt_device.h"
+#include "xrt/experimental/xrt_ip.h"
 
 extern "C" {
 #include "ptp_client.h"

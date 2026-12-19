@@ -25,3 +25,4 @@ tests/system/build/
 
 # Python
 __pycache__/
+hw/build/

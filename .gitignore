@@ -26,3 +26,8 @@ tests/system/build/
 # Python
 __pycache__/
 hw/build/
+
+# hft05 builds and host program
+hw/vitis/build_*/
+host/build/
+host/ptp_host

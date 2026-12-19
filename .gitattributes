@@ -1,2 +1,6 @@
 # Test vectors are read byte-exact by xsim/Verilator: keep LF on every OS
 tb/vectors/*.hex text eol=lf
+
+# Shell scripts run on Linux (hft05)
+*.sh text eol=lf
+Makefile text eol=lf

@@ -16,6 +16,8 @@ QSFP28 ── cmac_ptp (100G CMAC, CAUI-4, RS-FEC, 1588 two-step) ── ptp_nic
 | `rtl/ptp_nic_core.sv` | Servo + clock + mailbox behind that one port: everything on the CMAC's user side |
 | `hw/ip.tcl` | Creates the CMAC IP (U55C QSFP0) and the AXI4-Lite clock converter |
 | `hw/ptp_cmac_subsystem.sv` | CMAC + core + clock converter + link bring-up: drop-in for a block design or a Vitis RTL kernel |
+| `hw/vitis/` | The Vitis RTL kernel for the U55C XRT shell (`ptp_krnl.v`, packaging, QSFP connectivity, `build.sh`) |
+| `host/` | `ptp_host`: the slave program on hft05 (XRT + `ptp_client`), and the `ptp4l` master config. See [hft05_bringup.md](hft05_bringup.md) |
 | `hw/build_subsystem.tcl` | Out-of-context synth + P&R with the real CMAC (timing, resources, CDC) |
 | `firmware/ptp_mac_drv.{h,c}` | C driver for the mailbox (same `struct ptp_servo_io` as the servo driver) |
 | `tb/tb_ptp_nic_core.sv` | Core vs. a behavioral CMAC model, 11 tests, part of `sim/run_sim.ps1` (`nic`) |
@@ -121,9 +123,9 @@ around it could close tighter or looser: check timing again in the real wrapper.
 
 ## Open items before the board
 
-1. **Board wrapper**: Vivado block design or Vitis kernel, depending on hft05's setup (above). Then the
-   board pins and clocks (QSFP0 reference clock, a free-running 100 MHz `init_clk`) come from the U55C
-   XDC or the shell.
+1. **Board wrapper**: done as a Vitis RTL kernel (`hw/vitis/`): hft05's U55C runs the XRT shell `base_3`, and the
+   Mellanox is on QSFP1 (confirmed by the professor). The platform's connectivity names still need checking with
+   `platforminfo` on hft05 before the first build. Steps: [hft05_bringup.md](hft05_bringup.md).
 2. **RX timestamp lane correction**: PG203 has user logic correct `rx_ptp_tstamp_out` by the PCS-lane
    alignment fill (a few ns). AMD's example has a module for it. Raw timestamps are fine for bring-up.
    Add the correction before quoting few-ns accuracy.

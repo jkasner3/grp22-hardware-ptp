@@ -19,6 +19,24 @@ fi
 source "$VITIS_SETTINGS"
 source /opt/xilinx/xrt/setup.sh > /dev/null
 
+# Ubuntu 22.04 (hft05) lacks two things Vivado/v++ 2025.1 need and a regular user
+# cannot apt-install: the old ncurses libraries (libtinfo.so.5, libncurses.so.5) and
+# unzip. Link the .so.6 libraries under the old names in a private folder; for unzip,
+# see docs/hft05_bringup.md (apt download + dpkg -x into ~/bin).
+if ! ldconfig -p | grep -q "libtinfo.so.5 "; then
+    COMPAT="$HOME/.local/vivado-compat/lib"
+    mkdir -p "$COMPAT"
+    for lib in libtinfo libncurses; do
+        src=$(ldconfig -p | grep -m1 "$lib.so.6 " | awk '{print $NF}' || true)
+        [ -n "$src" ] && ln -sf "$src" "$COMPAT/$lib.so.5"
+    done
+    export LD_LIBRARY_PATH="$COMPAT:${LD_LIBRARY_PATH:-}"
+fi
+if ! command -v unzip > /dev/null; then
+    echo "unzip not found (v++ needs it): see docs/hft05_bringup.md, step 0" >&2
+    exit 1
+fi
+
 OUT="$HERE/build_qsfp${QSFP}${MODE:+_$MODE}"
 mkdir -p "$OUT" && cd "$OUT"
 echo "== packaging the kernel (QSFP$QSFP ${MODE}) in $OUT"

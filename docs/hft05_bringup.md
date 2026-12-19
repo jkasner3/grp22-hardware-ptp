@@ -17,6 +17,15 @@ source ~/.bashrc
 git clone https://github.com/jkasner3/grp22-hardware-ptp.git ~/grp22-hardware-ptp
 cd ~/grp22-hardware-ptp
 ```
+hft05 has no `unzip`, which `v++` needs. Without root, put Ubuntu's package in `~/bin`:
+```bash
+cd ~ && apt download unzip && mkdir -p ~/.local/unzip && dpkg -x ~/unzip_*.deb ~/.local/unzip
+mkdir -p ~/bin && cp ~/.local/unzip/usr/bin/unzip ~/bin/
+echo 'export PATH=$HOME/bin:$PATH' >> ~/.bashrc && source ~/.bashrc
+```
+(`build.sh` handles Vivado's other missing pieces, the old `libtinfo.so.5`/`libncurses.so.5`, by
+itself. The clean fix is `sudo apt install unzip libtinfo5 libncurses5`.)
+
 The platform's interface names in `hw/vitis/connectivity_qsfp1.cfg` were checked against
 `/opt/xilinx/platforms/xilinx_u55c_gen3x16_xdma_3_202210_1/hw/hw.xsa` on hft05 (QSFP1 lanes
 `io_gt_qsfp1_00`, reference clock `io_clk_qsfp1_refclka_00`, free-running clock
